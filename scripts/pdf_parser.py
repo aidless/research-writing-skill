@@ -39,26 +39,30 @@ SECTION_PATTERNS = {
         r"^abstract[.:]",
     ],
     "introduction": [
-        r"^1\.?\s*introduction\s*$",
+        r"^\d+\.?\s*introduction\s*$",
         r"^introduction\s*$",
         r"^一、引言\s*$",
         r"^1\s+引言\s*$",
     ],
     "methods": [
-        r"^2\.?\s*methods?\s*$",
+        r"^\d+\.?\s*methods?\s*$",
+        r"^methods?\s*$",
         r"^methodology\s*$",
         r"^materials\s+and\s+methods\s*$",
         r"^二、方法\s*$",
         r"^2\s+方法\s*$",
     ],
     "results": [
-        r"^3\.?\s*results?\s*$",
+        r"^\d+\.?\s*results?\s*$",
+        r"^results?\s*$",
         r"^findings\s*$",
         r"^三、结果\s*$",
         r"^3\s+结果\s*$",
     ],
     "discussion": [
-        r"^4\.?\s*discussion\s*$",
+        r"^\d+\.?\s*discussions?\s*$",
+        r"^discussions?\s*$",
+        r"^\d+\.?\s*conclusions?\s*$",
         r"^conclusions?\s*$",
         r"^四、讨论\s*$",
         r"^4\s+讨论\s*$",
@@ -101,36 +105,56 @@ def extract_metadata(pdf_path: str) -> dict:
     return metadata
 
 
+# Compiled once: parse_sections runs these patterns against every line.
+_COMPILED_SECTION_PATTERNS = tuple(
+    (section_name, tuple(re.compile(pattern, re.IGNORECASE) for pattern in patterns))
+    for section_name, patterns in SECTION_PATTERNS.items()
+)
+
+
+def match_section_header(line: str) -> tuple[str | None, str]:
+    """Return (section, remainder) if *line* is an IMRaD header.
+
+    The remainder keeps text sharing the header line, so a one-line
+    ``"Abstract: We study X."`` does not silently lose its body.
+    """
+    line = line.strip()
+    for section_name, patterns in _COMPILED_SECTION_PATTERNS:
+        for pattern in patterns:
+            match = pattern.match(line)
+            if match:
+                return section_name, line[match.end():].strip()
+    return None, ""
+
+
 def extract_abstract(text: str) -> str:
     """Extract abstract from paper text."""
     lines = text.split("\n")
     abstract_start = None
     abstract_end = None
+    inline = ""
 
     for i, line in enumerate(lines):
-        line_lower = line.strip().lower()
+        line_stripped = line.strip()
 
         # Find abstract start
         if abstract_start is None:
-            for pattern in SECTION_PATTERNS["abstract"]:
-                if re.match(pattern, line_lower, re.IGNORECASE):
-                    abstract_start = i + 1
-                    break
+            section, remainder = match_section_header(line_stripped)
+            if section == "abstract":
+                abstract_start = i + 1
+                inline = remainder
 
         # Find abstract end (next section)
         elif abstract_end is None:
-            for section in ["introduction", "methods"]:
-                for pattern in SECTION_PATTERNS.get(section, []):
-                    if re.match(pattern, line_lower, re.IGNORECASE):
-                        abstract_end = i
-                        break
-                if abstract_end:
-                    break
+            section, _ = match_section_header(line_stripped)
+            if section in ("introduction", "methods"):
+                abstract_end = i
 
     if abstract_start is not None:
         if abstract_end is None:
             abstract_end = min(abstract_start + 50, len(lines))
-        abstract = "\n".join(lines[abstract_start:abstract_end])
+        body = ([inline] if inline else []) + lines[abstract_start:abstract_end]
+        abstract = "\n".join(body)
         # Clean up
         abstract = re.sub(r"\s+", " ", abstract).strip()
         return abstract[:2000]  # Limit length
@@ -148,24 +172,16 @@ def parse_sections(text: str) -> dict:
 
     for line in lines:
         line_stripped = line.strip()
-        line_lower = line_stripped.lower()
 
         # Check if this line is a section header
-        found_section = None
-        for section_name, patterns in SECTION_PATTERNS.items():
-            for pattern in patterns:
-                if re.match(pattern, line_lower, re.IGNORECASE):
-                    found_section = section_name
-                    break
-            if found_section:
-                break
+        found_section, remainder = match_section_header(line_stripped)
 
         if found_section:
             # Save previous section
             if current_content:
                 sections[current_section] = "\n".join(current_content).strip()
             current_section = found_section
-            current_content = []
+            current_content = [remainder] if remainder else []
         else:
             current_content.append(line)
 
