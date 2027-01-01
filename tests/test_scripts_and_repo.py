@@ -73,3 +73,25 @@ def test_pdf_parser_pure_functions():
     assert "introduction" in sections, "Introduction section not parsed (keys are lowercase)"
     summary = pp.summarize_text("word " * 200, max_length=100)
     assert len(summary) <= 200, "summarize_text exceeded max length"
+
+
+def test_pdf_parser_inline_abstract_keeps_text():
+    """A one-line 'Abstract: ...' header must keep its text (2026-12-04 finding)."""
+    pp = _load("pdf_parser", "scripts/pdf_parser.py")
+    text = "Abstract: We study X and report Y.\n1 Introduction\nBody."
+    assert pp.extract_abstract(text) == "We study X and report Y."
+    sections = pp.parse_sections(text)
+    assert sections.get("abstract", "").startswith("We study X and report Y.")
+
+
+def test_pdf_parser_bare_imrad_headings():
+    """Bare Methods/Results/Discussion headings are standard IMRaD (2026-12-04 finding)."""
+    pp = _load("pdf_parser", "scripts/pdf_parser.py")
+    for heading, key in [
+        ("Methods", "methods"),
+        ("Results", "results"),
+        ("Discussion", "discussion"),
+        ("5 Conclusion", "discussion"),
+    ]:
+        sections = pp.parse_sections(f"{heading}\ntext")
+        assert key in sections, f"{heading!r} not mapped to {key!r}: {sections}"
