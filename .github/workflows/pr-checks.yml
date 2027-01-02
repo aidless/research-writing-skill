@@ -39,6 +39,9 @@ jobs:
             python -m pip install -q -r requirements.txt || echo "WARN: requirements install failed (environment, not repo correctness)"
           fi
 
+      - name: Offline mechanical check
+        run: make check
+
       # 绿必须意味着至少一条断言真的跑过；收集数为 0 时 pytest 自身会 rc=5 判红。
       # PYTHONPATH 带上仓库根与 src/：src 布局的仓库不装包也能 import 自己的模块（实测
       # 只这一项就让 privateuse1-lab / gpgpu-kernel-lab / agent_compose 从红转绿）。
